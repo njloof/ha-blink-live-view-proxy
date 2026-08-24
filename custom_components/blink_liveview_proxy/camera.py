@@ -128,7 +128,15 @@ class BlinkLiveviewProxyCamera(
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes:
-        """Return a darkened source snapshot while live view starts."""
+        """Return the latest source snapshot for the dashboard thumbnail.
+
+        Falls back to a placeholder graphic only when no snapshot is
+        available (e.g. the source camera entity has no image yet). This
+        keeps the tile showing a real, recognizable photo of the room
+        instead of a permanent "waiting for video" spinner; the spinner
+        is only useful for the few seconds while a live-view session is
+        actually starting, not as a static thumbnail.
+        """
         source_entity_id = self._camera.get("entity_id")
         if source_entity_id and source_entity_id != self.entity_id:
             try:
@@ -139,11 +147,13 @@ class BlinkLiveviewProxyCamera(
                     width=width,
                     height=height,
                 )
-                return _loading_svg((image.content_type, image.content))
+                self.content_type = image.content_type
+                return image.content
             except Exception as err:  # noqa: BLE001
                 LOGGER.debug(
-                    "Falling back to generic loading image for %s: %s",
+                    "Falling back to placeholder image for %s: %s",
                     self.entity_id,
                     err,
                 )
+        self.content_type = "image/svg+xml"
         return _loading_svg()

@@ -9,6 +9,7 @@ from typing import Any
 from homeassistant.components.camera import Camera, CameraEntityFeature, async_get_image
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -58,8 +59,14 @@ async def async_setup_entry(
     coordinator: BlinkLiveviewProxyCoordinator = runtime["coordinator"]
     cameras = coordinator.data.get("cameras", [])
 
+    # Resolved once here rather than per camera. __init__.py registers the hub
+    # device before forwarding platform setups, so this lookup cannot fail.
+    hub_device_id = dr.async_get_device_id_by_identifier(
+        hass, (DOMAIN, entry.entry_id), config_entry_id=entry.entry_id
+    )
+
     async_add_entities(
-        BlinkLiveviewProxyCamera(coordinator, client, entry, camera)
+        BlinkLiveviewProxyCamera(coordinator, client, entry, camera, hub_device_id)
         for camera in cameras
     )
 
@@ -78,6 +85,7 @@ class BlinkLiveviewProxyCamera(
         client: BlinkLiveviewProxyClient,
         entry: ConfigEntry,
         camera: dict[str, Any],
+        hub_device_id: str,
     ) -> None:
         super().__init__(coordinator)
         Camera.__init__(self)
@@ -95,7 +103,7 @@ class BlinkLiveviewProxyCamera(
             "name": f"Blink {name}",
             "manufacturer": "Blink",
             "model": camera.get("product_type") or camera.get("camera_type"),
-            "via_device": (DOMAIN, entry.entry_id),
+            "via_device_id": hub_device_id,
         }
 
     @property

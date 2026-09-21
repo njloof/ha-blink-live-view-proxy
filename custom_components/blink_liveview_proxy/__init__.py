@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import BlinkLiveviewProxyClient
@@ -13,6 +14,8 @@ from .const import (
     CONF_TOKEN,
     DEFAULT_STREAM_SECONDS,
     DOMAIN,
+    HUB_MANUFACTURER,
+    HUB_NAME,
     PLATFORMS,
 )
 from .coordinator import BlinkLiveviewProxyCoordinator
@@ -43,6 +46,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "stream_seconds": int(merged.get(CONF_STREAM_SECONDS, DEFAULT_STREAM_SECONDS)),
     }
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+
+    # Register the proxy hub device before forwarding platform setups. The
+    # camera platform links each camera device to this one through
+    # via_device_id, and async_get_device_id_by_identifier raises ValueError if
+    # the parent is not registered yet. async_forward_entry_setups sets up
+    # platforms concurrently, so we cannot rely on binary_sensor (which also
+    # attaches to this device) having run first.
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, entry.entry_id)},
+        name=HUB_NAME,
+        manufacturer=HUB_MANUFACTURER,
+    )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True

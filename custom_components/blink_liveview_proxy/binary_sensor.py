@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .const import DOMAIN, HUB_MANUFACTURER, HUB_NAME
 from .coordinator import BlinkLiveviewProxyCoordinator
 
 
@@ -35,7 +35,7 @@ class BlinkLiveviewProxyHealthSensor(
     """Represent the local proxy health endpoint."""
 
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
-    _attr_name = "Blink Liveview Proxy"
+    _attr_name = HUB_NAME
 
     def __init__(
         self, coordinator: BlinkLiveviewProxyCoordinator, entry: ConfigEntry
@@ -44,8 +44,8 @@ class BlinkLiveviewProxyHealthSensor(
         self._attr_unique_id = f"{entry.entry_id}_health"
         self._attr_device_info = {
             "identifiers": {(DOMAIN, entry.entry_id)},
-            "name": "Blink Liveview Proxy",
-            "manufacturer": "Local",
+            "name": HUB_NAME,
+            "manufacturer": HUB_MANUFACTURER,
         }
 
     @property

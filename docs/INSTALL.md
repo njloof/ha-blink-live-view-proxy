@@ -108,6 +108,9 @@ apt-get install -y python3 python3-venv ffmpeg
 Python **3.10 or newer** — `blinkpy` and `aiohttp` both require it, and the
 installer stops with a clear message rather than letting pip fail obscurely.
 Debian 12 and Ubuntu 22.04 or newer are fine; Debian 11 ships 3.9 and is not.
+The floor stays 3.10. WebRTC live view, which the Mini Pan-Tilt 2K+ uses,
+needs Python 3.11 or newer for `aiortc` and `av`; on 3.10 only that camera has
+no live view.
 `ffmpeg` does the HLS packaging and the push-to-talk encode. The installer adds
 whichever of these is missing on apt systems, so this step is only needed for a
 manual install.

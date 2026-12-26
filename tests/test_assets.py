@@ -751,10 +751,25 @@ def test_requirements_are_stated_once_and_true() -> None:
         for line in requirements.splitlines()
         if line.strip() and not line.lstrip().startswith("#")
     ]
+    base = {"aiohttp", "blinkpy", "certifi"}
+    # WebRTC live view reaches into aiortc's receiver, so its stack is pinned
+    # exactly, and only where aiortc and av install at all.
+    webrtc = {
+        "aiortc", "av", "aioice", "pylibsrtp", "pyee", "pyOpenSSL", "cryptography",
+        "cffi", "pycparser", "google-crc32c", "dnspython", "ifaddr",
+    }
+    names = {entry.split("=")[0].split(">")[0] for entry in entries}
     check(
-        {entry.split("=")[0].split(">")[0] for entry in entries}
-        == {"aiohttp", "blinkpy", "certifi"},
-        "the requirements file still declares exactly the three dependencies",
+        names == base | webrtc,
+        "the requirements file declares the three dependencies plus the WebRTC set",
+    )
+    check(
+        all(
+            re.fullmatch(r'[A-Za-z0-9_.-]+==[0-9][0-9.]*; python_version >= "3\.11"', entry)
+            for entry in entries
+            if entry.split("=")[0] in webrtc
+        ),
+        "every WebRTC dependency is pinned exactly and only on Python 3.11 or newer",
     )
     check(
         all("why" not in entry.lower() for entry in entries),

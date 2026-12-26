@@ -17,9 +17,9 @@ tokens alive (see [INSTALL.md](docs/INSTALL.md#replacing-the-official-blink-inte
 The proxy uses
 [BlinkPy](https://github.com/fronzbot/blinkpy) to log in to Blink with your
 own account, request a live-view session, read whichever
-transport Blink hands that camera — its own `immis://` framing, or `rtsps://`
-on the older `xt` and `white` models — and expose browser/HA-friendly endpoints
-on your LAN.
+transport Blink hands that camera — its own `immis://` framing, `rtsps://`
+on the older `xt` and `white` models, or WebRTC on the Mini Pan-Tilt 2K+ — and
+expose browser/HA-friendly endpoints on your LAN.
 
 It is an interoperability project for cameras you own. It is not affiliated
 with, endorsed by, or supported by Amazon or Blink.
@@ -189,7 +189,12 @@ Two halves with different needs. The **proxy** is what talks to Blink; the
 Its Python dependencies are in [`proxy/requirements.txt`](proxy/requirements.txt):
 `aiohttp`, `certifi`, and [`blinkpy`](https://github.com/fronzbot/blinkpy)
 pinned to 0.26.0, which supports Blink's current two-factor sign-in challenge
-and cloud clip listing.
+and cloud clip listing. WebRTC live view, which the Mini Pan-Tilt 2K+ needs,
+adds [`aiortc`](https://github.com/aiortc/aiortc) and
+[`av`](https://github.com/PyAV-Org/PyAV) with their dependencies, all pinned
+exactly. They install only on Python 3.11 or newer; on 3.10 everything else
+works and only that camera has no live view. They make the add-on image about
+120 MB larger.
 
 **The integration**: Home Assistant **2024.11.0 or newer**, installed through
 Marketplace/HACS or copied into `custom_components/`. It adds no Python dependencies of its

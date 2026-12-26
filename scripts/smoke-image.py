@@ -35,7 +35,16 @@ async def main():
     assert test._token == ""
     import shutil
     assert shutil.which("ffmpeg")
-    print("PASS: fresh venv/dependencies, health, generated token, no Blink login, process/data cleanup")
+    # WebRTC live view's wheels, under the image's own interpreter: on musl
+    # they come from Home Assistant's wheel index, and amd64 is only built here.
+    import re
+    import aiortc
+    import av
+    pins = dict(re.findall(r"^(aiortc|av)==([0-9.]+)", (SOURCE / "requirements.txt").read_text(), re.M))
+    assert aiortc.__version__ == pins["aiortc"], aiortc.__version__
+    assert av.__version__ == pins["av"], av.__version__
+    print("PASS: fresh venv/dependencies, health, generated token, no Blink login, process/data cleanup, "
+          f"aiortc {aiortc.__version__} and av {av.__version__} import")
 
 
 asyncio.run(main())

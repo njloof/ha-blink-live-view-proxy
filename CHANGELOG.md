@@ -9,6 +9,20 @@ for a breaking change, the minor for anything user-visible (new behaviour, a
 changed default), and the patch for fixes that change nothing about how it is
 used.
 
+## Unreleased
+
+### Added
+
+- **Live view on the Blink Mini Pan-Tilt 2K+.** Blink serves this camera
+  (`dunlin`) over WebRTC instead of IMMI, so its live view failed with
+  "Mini is offline". The proxy now opens a video-only WebRTC session for it
+  and serves the same `/mpegts` and HLS streams as every other camera. A Mini
+  that Blink refuses with the same code 1929 is tried over WebRTC too, if Blink
+  lists a Ring device id for it. This needs `aiortc` and `av`, which need
+  Python 3.11 or newer; a systemd install on 3.10 keeps working, but without
+  live view for that camera. The add-on image is about 120 MB larger.
+  [Transports](docs/CONFIGURATION.md#live-view-transports)
+
 ## [1.7.0] — 2026-12-14
 
 ### Added

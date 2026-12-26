@@ -69,6 +69,8 @@ python tests/test_ffmpeg_log.py      # ffmpeg failure messages
 python tests/test_frontend_resource.py  # Lovelace resource registration
 python tests/test_device_poll.py     # Blink device poll: never signs in
 python tests/test_blink_devices.py   # Blink entity ids and values
+python tests/test_webrtc.py          # WebRTC session against a fake Blink
+python tests/test_webrtc_routing.py  # which cameras go over WebRTC
 ```
 
 The Blink entity platforms are tested inside real Home Assistant, which the

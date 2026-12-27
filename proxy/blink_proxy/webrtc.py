@@ -47,7 +47,8 @@ small ARM hosts this runs on, and nothing downstream wants pictures anyway:
 ``_on_video_frames``, which takes each access unit the jitter buffer has put
 together and muxes it into MPEG-TS with PyAV. Nothing is decoded or
 re-encoded. Receiving alone took about 36 % of one Cortex-A55 core at
-3.9 Mbit/s.
+3.9 Mbit/s. A snapshot (``still_from_stream``) decodes exactly one keyframe
+into one JPEG and nothing else.
 
 ``_handle_encoded_frames`` is not public API. aiortc and av are pinned exactly
 in requirements.txt for that reason, and ``tests/test_webrtc.py`` checks both
@@ -101,6 +102,7 @@ import re
 import socket
 import time
 import uuid
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from types import SimpleNamespace
 from typing import Any, Callable
@@ -145,6 +147,17 @@ KEYFRAME_GATE_AFTER_LOSS = False
 PLI_INTERVAL_SECONDS = 0.2
 # Same cap as rtsp.py: about eight seconds of this camera's video.
 MAX_CONSUMER_BACKLOG_BYTES = 4 * 1024 * 1024
+# Snapshots. The first SPS+IDR arrived 1.45-2.77 s after the request over
+# three sessions, and keyframes follow about every 2 s, so this covers the
+# first one and two or three replacements for one that will not decode.
+STILL_KEYFRAME_TIMEOUT_SECONDS = 8.0
+# The camera's own 2560x1440; only a wider frame is scaled down.
+STILL_MAX_WIDTH = 2560
+# ffmpeg's qscale for the JPEG: 2 is the best, 31 the worst.
+STILL_JPEG_QSCALE = 5
+# How long a live view waits for a snapshot's own session to close first:
+# one keyframe timeout and its teardown.
+STILL_LIVE_WAIT_SECONDS = 15.0
 
 NAL_START_CODE = b"\x00\x00\x00\x01"
 # aiortc writes four-byte start codes; Annex-B allows three as well.
@@ -160,6 +173,18 @@ _METHOD_NAME = re.compile(r"[a-z_]{1,40}")
 
 class WebRtcError(RuntimeError):
     """The WebRTC session could not be set up."""
+
+
+@dataclass
+class StillImage:
+    """One JPEG decoded from one keyframe."""
+
+    jpeg: bytes
+    width: int
+    height: int
+    # When the keyframe arrived (time.time()), and how long the JPEG took.
+    taken_at: float = 0.0
+    encode_ms: int = 0
 
 
 def _load_media() -> SimpleNamespace:
@@ -423,6 +448,17 @@ class BlinkWebRtcLiveStream:
         self.frame_deltas: collections.Counter[int] = collections.Counter()
         self.video_bytes = 0
         self._media_stats: dict[str, int] = {}
+        # The latest access unit with SPS and IDR, which decodes on its own,
+        # for a snapshot. Only the latest is kept.
+        self._keyframe: bytes | None = None
+        self._keyframe_wall: float | None = None
+        self._keyframe_seq = 0
+        self._keyframe_arrived = asyncio.Event()
+
+    @property
+    def running(self) -> bool:
+        """Blink has answered and the session has not ended."""
+        return self._answer is not None and not self._ended.is_set()
 
     # ------------------------------------------------------------------ setup
     async def start(self, host: str = "127.0.0.1", port: int | None = None) -> None:
@@ -518,6 +554,8 @@ class BlinkWebRtcLiveStream:
             keyframe = NAL_TYPE_IDR in types
             if keyframe:
                 self.keyframes += 1
+                if NAL_TYPE_SPS in types:
+                    self._note_keyframe(frame.data)
             if not self._started:
                 if not (keyframe and NAL_TYPE_SPS in types):
                     self.dropped_before_start += 1
@@ -570,6 +608,33 @@ class BlinkWebRtcLiveStream:
         self._last_pli = now
         if self._receiver is not None:
             await self._receiver._send_rtcp_pli(media_ssrc)
+
+    def _note_keyframe(self, data: bytes) -> None:
+        self._keyframe = data
+        self._keyframe_wall = time.time()
+        self._keyframe_seq += 1
+        self._keyframe_arrived.set()
+
+    async def keyframe(self, *, newer_than: int = 0,
+                       timeout: float) -> tuple[int, bytes, float]:
+        """The latest SPS+IDR access unit newer than ``newer_than``.
+
+        Returns its sequence number, its bytes and when it arrived. Waits up
+        to ``timeout`` seconds for one, and raises WebRtcError if none comes
+        or the session ends first.
+        """
+        deadline = time.monotonic() + timeout
+        while self._keyframe_seq <= newer_than:
+            if self._ended.is_set():
+                raise WebRtcError("the session ended before a keyframe arrived "
+                                  f"({self._end_reason or 'closed by the proxy'})")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise WebRtcError(f"no keyframe arrived within {timeout:g}s")
+            self._keyframe_arrived.clear()
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self._keyframe_arrived.wait(), remaining)
+        return self._keyframe_seq, self._keyframe or b"", self._keyframe_wall or 0.0
 
     def expected_frames(self) -> int | None:
         """How many frames the camera sent from the first forwarded to the last.
@@ -822,6 +887,7 @@ class BlinkWebRtcLiveStream:
             self._end_reason = reason
             self._abnormal_end = abnormal
         self._ended.set()
+        self._keyframe_arrived.set()        # wakes a snapshot waiting in keyframe()
 
     def _spawn(self, coroutine: Any) -> None:
         task = asyncio.ensure_future(coroutine)
@@ -971,6 +1037,80 @@ class BlinkWebRtcLiveStream:
     # Nor do IMMI's inline commands, the lamp's route from inside a session.
     async def send_inline_command(self, *_args: Any, **_kwargs: Any) -> None:
         raise NotImplementedError("inline commands are not available over WebRTC")
+
+
+def keyframe_to_jpeg(data: bytes, *, max_width: int = STILL_MAX_WIDTH,
+                     qscale: int = STILL_JPEG_QSCALE) -> StillImage:
+    """Decode one SPS+IDR access unit and encode that one picture as a JPEG.
+
+    Blocking: run it in an executor. A frame wider than ``max_width`` is
+    scaled down to it, keeping its aspect.
+    """
+    av = _load_media().av
+    try:
+        decoder = av.CodecContext.create("h264", "r")
+        frames = decoder.decode(av.Packet(data))
+        if not frames:
+            frames = decoder.decode(None)
+        if not frames:
+            raise WebRtcError("the keyframe could not be decoded: it gave no picture")
+        frame = frames[0]
+        width, height = frame.width, frame.height
+        if width > max_width:
+            height = max(2, round(height * max_width / width / 2) * 2)
+            width = max_width
+        picture = frame.reformat(width=width, height=height, format="yuvj420p")
+        picture.pts = 0
+        encoder = av.CodecContext.create("mjpeg", "w")
+        encoder.width = width
+        encoder.height = height
+        encoder.pix_fmt = "yuvj420p"
+        encoder.time_base = Fraction(1, 1)
+        encoder.qmin = qscale
+        encoder.qmax = qscale
+        packets = encoder.encode(picture) + encoder.encode(None)
+    except (av.FFmpegError, ValueError) as err:
+        raise WebRtcError(
+            f"the keyframe could not be decoded ({type(err).__name__}: {err})") from None
+    jpeg = b"".join(bytes(packet) for packet in packets)
+    if not jpeg:
+        raise WebRtcError("the keyframe could not be decoded: no JPEG came out")
+    return StillImage(jpeg, width, height)
+
+
+async def still_from_stream(stream: Any, *, timeout: float | None = None) -> StillImage:
+    """A JPEG of the first keyframe from ``stream`` that decodes.
+
+    The stream's latest keyframe is taken at once if it has one. One that
+    will not decode is replaced by the next, until ``timeout`` (by default
+    STILL_KEYFRAME_TIMEOUT_SECONDS) runs out. Only these keyframes are
+    decoded, one at a time; the stream is left as it is.
+    """
+    if timeout is None:
+        timeout = STILL_KEYFRAME_TIMEOUT_SECONDS
+    loop = asyncio.get_running_loop()
+    deadline = time.monotonic() + timeout
+    seq = 0
+    failure = ""
+    while True:
+        try:
+            seq, data, taken = await stream.keyframe(
+                newer_than=seq, timeout=max(0.0, deadline - time.monotonic()))
+        except WebRtcError as err:
+            message = (f"no decodable keyframe within {timeout:g}s"
+                       if time.monotonic() >= deadline else str(err))
+            if failure:
+                message += f"; {failure}"
+            raise WebRtcError(message) from None
+        started = time.monotonic()
+        try:
+            still = await loop.run_in_executor(None, keyframe_to_jpeg, data)
+        except WebRtcError as err:
+            failure = str(err)
+            LOGGER.debug("WebRTC: a keyframe could not be decoded, waiting for the next")
+            continue
+        return replace(still, taken_at=taken,
+                       encode_ms=round((time.monotonic() - started) * 1000))
 
 
 async def _discard_frames(*_args: Any, **_kwargs: Any) -> None:

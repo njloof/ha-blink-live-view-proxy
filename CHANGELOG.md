@@ -27,7 +27,8 @@ used.
   snapshot** failed. On a camera that streams over WebRTC the refresh now
   takes one keyframe from a short live session, or from the live view already
   open, and saves it as a JPEG at the camera's resolution. The session lasts a
-  few seconds. Two refreshes at once share one session.
+  few seconds. Two refreshes at once share one session, and a refresh while a
+  live view connects waits for it rather than opening a second one.
   [Transports](docs/CONFIGURATION.md#live-view-transports)
 
 ## [1.7.0] — 2026-12-14

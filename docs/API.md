@@ -241,6 +241,17 @@ means Blink called the camera busy, which it does for as long as any client
 has a live view open on it; try again once that ends. `502` means Blink did
 not accept the command, or accepted it and did not apply it.
 
+On a camera that streams over WebRTC (see
+[Live View Transports](CONFIGURATION.md#live-view-transports)),
+`POST /cameras/{slug}/snapshot` sends Blink no command. The picture is one
+keyframe of the camera's live video, decoded to a JPEG at the camera's
+resolution, and `snapshot_taken` is when that keyframe arrived. A live view
+the proxy already has open on the camera is used, so the route is never
+`409`; otherwise it opens a session of a few seconds and closes it. Calls
+that overlap share one session and get the same picture. `502` carries the
+cause: Blink refused or rate-limited the session (`HTTP 429`), or no
+keyframe that decodes arrived within 8 seconds. The previous picture stays.
+
 These routes, the device poll and the Camera Controls writes all take one
 lock, so only one of them talks to Blink at a time and two token refreshes
 never race with the same refresh token. With a proxy token configured they take it in

@@ -43,8 +43,13 @@ async def main():
     pins = dict(re.findall(r"^(aiortc|av)==([0-9.]+)", (SOURCE / "requirements.txt").read_text(), re.M))
     assert aiortc.__version__ == pins["aiortc"], aiortc.__version__
     assert av.__version__ == pins["av"], av.__version__
+    # A WebRTC snapshot decodes one H.264 keyframe and encodes it as a JPEG.
+    from av.codec import Codec
+    Codec("h264", "r")
+    Codec("mjpeg", "w")
     print("PASS: fresh venv/dependencies, health, generated token, no Blink login, process/data cleanup, "
-          f"aiortc {aiortc.__version__} and av {av.__version__} import")
+          f"aiortc {aiortc.__version__} and av {av.__version__} import, "
+          "h264 decoder and mjpeg encoder present")
 
 
 asyncio.run(main())

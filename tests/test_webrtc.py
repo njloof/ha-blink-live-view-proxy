@@ -719,6 +719,150 @@ def test_contract() -> None:
           == ["self", "media_ssrc"], "RTCRtpReceiver._send_rtcp_pli(self, media_ssrc)")
 
 
+# ------------------------------------------------ (h) one keyframe, one JPEG
+def jpeg_size(data: bytes) -> tuple[int, int] | None:
+    import av
+
+    try:
+        container = av.open(io.BytesIO(data), format="mjpeg")
+    except av.FFmpegError:
+        return None
+    try:
+        frame = next(container.decode(video=0))
+        return frame.width, frame.height
+    finally:
+        container.close()
+
+
+def test_keyframe_to_jpeg() -> None:
+    print("\n(h) one keyframe decoded to one JPEG")
+    units = encode_frames(3)
+    still = W.keyframe_to_jpeg(units[0])
+    check(still.jpeg[:2] == b"\xff\xd8" and still.jpeg[-2:] == b"\xff\xd9",
+          f"an SPS+IDR gives a JPEG ({len(still.jpeg)} bytes)")
+    size = jpeg_size(still.jpeg)
+    check(size == (320, 240) and (still.width, still.height) == (320, 240),
+          f"at the frame's own 320x240 ({size})")
+    small = W.keyframe_to_jpeg(units[0], max_width=160)
+    size = jpeg_size(small.jpeg)
+    check(size == (160, 120) and (small.width, small.height) == (160, 120),
+          f"a frame wider than max_width is scaled down, keeping its aspect ({size})")
+    check(W.NAL_TYPE_IDR not in W.nal_types(units[1]), "the second unit is a P-frame")
+    for label, data in (("a P-frame alone", units[1]),
+                        ("garbage", NAL + b"\x65" + bytes(range(256)) * 4)):
+        try:
+            W.keyframe_to_jpeg(data)
+            message = ""
+        except W.WebRtcError as error:
+            message = str(error)
+        check("could not be decoded" in message, f"{label} raises WebRtcError ({message})")
+    best = W.keyframe_to_jpeg(units[0], qscale=2)
+    worst = W.keyframe_to_jpeg(units[0], qscale=20)
+    check(len(best.jpeg) > len(worst.jpeg),
+          f"qscale sets the quality ({len(best.jpeg)} bytes at 2, {len(worst.jpeg)} at 20)")
+
+
+# --------------------------------------------- (i) the latest keyframe kept
+async def test_keyframe_tracking() -> None:
+    print("\n(i) the latest keyframe, kept for a snapshot")
+    stream, video, _audio, _sent = hooked_stream()
+    check(not stream.running, "a stream is not running before Blink answers")
+    clock = [1000]
+    await video._handle_encoded_frames(None, 7, frames_from(clock, P, IDR), False)
+    check(stream._keyframe_seq == 0, "an IDR without SPS is not kept")
+    await video._handle_encoded_frames(None, 7, frames_from(clock, SPS_IDR, P, IDR), False)
+    check(stream._keyframe_seq == 1 and stream._keyframe == SPS_IDR,
+          "an SPS+IDR is, and the IDR and P-frame after it are not")
+    started = time.monotonic()
+    seq, data, taken = await stream.keyframe(newer_than=0, timeout=5)
+    check(seq == 1 and data == SPS_IDR and time.monotonic() - started < 0.1
+          and abs(time.time() - taken) < 5, "keyframe() returns the one it has at once")
+    started = time.monotonic()
+    try:
+        await stream.keyframe(newer_than=seq, timeout=0.2)
+        message = ""
+    except W.WebRtcError as error:
+        message = str(error)
+    waited = time.monotonic() - started
+    check("within 0.2s" in message and 0.15 < waited < 1,
+          f"none newer within the timeout raises, naming it ({message}, {waited:.2f}s)")
+    waiter = asyncio.create_task(stream.keyframe(newer_than=seq, timeout=5))
+    await asyncio.sleep(0.05)
+    await video._handle_encoded_frames(None, 7, frames_from(clock, SPS_IDR), False)
+    seq, _data, _taken = await asyncio.wait_for(waiter, 1)
+    check(seq == 2, "a waiter gets the next SPS+IDR when it arrives")
+    stream._answer = "v=0"
+    check(stream.running, "a stream Blink answered is running")
+    waiter = asyncio.create_task(stream.keyframe(newer_than=seq, timeout=5))
+    await asyncio.sleep(0.05)
+    stream.stop()
+    try:
+        await asyncio.wait_for(waiter, 1)
+        message = ""
+    except (W.WebRtcError, asyncio.TimeoutError) as error:
+        message = str(error)
+    check("session ended" in message, f"stop() wakes a waiter with WebRtcError ({message})")
+    check(not stream.running, "and the stream is no longer running")
+
+
+# ----------------------------------------- (j) a snapshot from a short session
+async def test_still_session() -> None:
+    print("\n(j) a snapshot from a short session against the fake Blink")
+    records = Records()
+    root = logging.getLogger()
+    previous_level = root.level
+    root.addHandler(records)
+    root.setLevel(logging.DEBUG)
+    logging.getLogger(blink_mod.LOGGER_NAME).setLevel(logging.DEBUG)
+    fake = FakeBlink()
+    await fake.serve()
+    still = None
+    message = ""
+    try:
+        async with aiohttp.ClientSession() as http:
+            stream = make_stream(http, fake.url)
+            await stream.connect()
+            feed = asyncio.create_task(stream.feed())
+            requested = time.time()
+            try:
+                still = await W.still_from_stream(stream, timeout=10)
+            except W.WebRtcError as error:
+                message = str(error)
+            finally:
+                stream.stop()
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(feed, 10)
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(fake.socket_closed.wait(), 5)
+    finally:
+        root.removeHandler(records)
+        root.setLevel(previous_level)
+        await fake.stop()
+
+    check(still is not None, f"still_from_stream gave a still ({message or 'ok'})")
+    if still is not None:
+        check(still.jpeg[:2] == b"\xff\xd8" and still.jpeg[-2:] == b"\xff\xd9"
+              and jpeg_size(still.jpeg) == (320, 240) and (still.width, still.height)
+              == (320, 240), f"a 320x240 JPEG ({len(still.jpeg)} bytes)")
+        check(requested <= still.taken_at <= time.time(),
+              "taken_at is when its keyframe arrived")
+    check(stream.server is None, "no local endpoint was opened")
+    messages = fake.received
+    check(bool(messages) and messages[-1]["method"] == "close"
+          and messages[-1]["body"]["reason"] == {"code": 0, "text": ""},
+          "the session is closed with reason code 0")
+    check(fake.socket_closed.is_set(), "and its WebSocket is closed")
+    summaries = [r for r in records.records if getattr(r, W.SESSION_MARK, False)]
+    check(len(summaries) == 1, f"one session summary line ({len(summaries)})")
+    expected_id = "blink_android-" + hashlib.sha256(
+        f"{HARDWARE_ID}{USER_ID}".encode()).hexdigest()
+    leaked = [line for line in records.text()
+              if any(secret in line for secret in (
+                  TOKEN, str(RING_ID), SESSION_ID, expected_id, "a=ice-pwd",
+                  "a=fingerprint", "127.0.0.1"))]
+    check(not leaked, f"no log record carries a secret or an address ({leaked[:2]})")
+
+
 def gather_on_loopback() -> None:
     """Both peers' ICE on 127.0.0.1 only.
 
@@ -739,6 +883,9 @@ async def run() -> None:
     await test_session()
     await test_refusals()
     test_contract()
+    test_keyframe_to_jpeg()
+    await test_keyframe_tracking()
+    await test_still_session()
 
 
 def main() -> int:

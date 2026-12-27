@@ -304,7 +304,7 @@ jobs:
         run: |
           # PyTurboJPEG: Home Assistant's camera component imports it.
           pip install ${{ matrix.harness }} PyTurboJPEG
-          pip install --no-deps blinkpy==0.26.0 aiofiles sortedcontainers python-slugify
+          pip install --no-deps blinkpy==0.26.2 aiofiles sortedcontainers python-slugify
 
       - name: Blink entity platform tests
         # Home Assistant 2026.11 aliases httpx at import time. Load it before

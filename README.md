@@ -188,7 +188,7 @@ Two halves with different needs. The **proxy** is what talks to Blink; the
 
 Its Python dependencies are in [`proxy/requirements.txt`](proxy/requirements.txt):
 `aiohttp`, `certifi`, and [`blinkpy`](https://github.com/fronzbot/blinkpy)
-pinned to 0.26.0, which supports Blink's current two-factor sign-in challenge
+pinned to 0.26.2, which supports Blink's current two-factor sign-in challenge
 and cloud clip listing. WebRTC live view, which the Mini Pan-Tilt 2K+ needs,
 adds [`aiortc`](https://github.com/aiortc/aiortc) and
 [`av`](https://github.com/PyAV-Org/PyAV) with their dependencies, all pinned

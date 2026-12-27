@@ -71,6 +71,7 @@ python tests/test_device_poll.py     # Blink device poll: never signs in
 python tests/test_blink_devices.py   # Blink entity ids and values
 python tests/test_webrtc.py          # WebRTC session against a fake Blink
 python tests/test_webrtc_routing.py  # which cameras go over WebRTC
+python tests/test_webrtc_still.py    # a snapshot from WebRTC video
 ```
 
 The Blink entity platforms are tested inside real Home Assistant, which the

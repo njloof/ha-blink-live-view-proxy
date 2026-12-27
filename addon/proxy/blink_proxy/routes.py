@@ -33,7 +33,7 @@ from .auth_flow import (
     AuthFlowError,
     StaleChallengeError,
 )
-from .blink import BlinkStreamBroker, LiveViewHandle, _wait_for_pin
+from .blink import BlinkStreamBroker, LiveViewHandle, _wait_for_pin, uses_webrtc
 from . import camera_controls
 from .camera_controls import (
     ControlError,
@@ -62,6 +62,7 @@ from .devices import (
     set_motion_detection,
     set_sync_armed,
     snap_picture,
+    snap_webrtc_still,
 )
 from .experiments import ExperimentStore, apply_user_agent
 from .hls import HlsManager
@@ -1124,12 +1125,24 @@ async def snapshot_handler(request: web.Request) -> web.Response:
     )
 
 async def snapshot_refresh_handler(request: web.Request) -> web.Response:
-    """Have the camera take a new picture, and answer once it is cached."""
+    """Have the camera take a new picture, and answer once it is cached.
+
+    A WebRTC camera's picture is taken from its live video instead.
+    """
     _check_device_action_authorized(request)
     client = _require_client(request)
     slug = request.match_info["slug"]
+    poller = request.app["device_poller"]
     try:
-        row = await snap_picture(client, request.app["device_poller"], slug)
+        camera = client.camera_for_slug(slug)
+        if uses_webrtc(camera):
+            live = _find_liveview(request.app.get("active_liveviews", {}), slug)
+            row = await snap_webrtc_still(
+                client, poller, request.app["broker"], slug,
+                live.stream if live is not None else None,
+            )
+        else:
+            row = await snap_picture(client, poller, slug)
     except KeyError as exc:
         raise web.HTTPNotFound(text=f"Unknown camera slug: {slug}\n") from exc
     except BlinkBusyError as exc:

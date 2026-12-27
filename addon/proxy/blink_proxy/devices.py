@@ -539,6 +539,30 @@ async def snap_picture(client: Any, poller: DevicePoller, slug: str) -> dict[str
     return camera_row(client, camera.name, camera)
 
 
+async def snap_webrtc_still(client: Any, poller: DevicePoller, broker: Any, slug: str,
+                            live_stream: Any = None) -> dict[str, Any]:
+    """A new picture for a camera Blink streams over WebRTC, from its video.
+
+    Blink takes no picture on these cameras, so one keyframe is taken from
+    the open live view, or from a short session of its own, and served as the
+    camera's thumbnail. On failure the previous picture stays.
+    """
+    camera = client.camera_for_slug(slug)
+    try:
+        still = await broker.capture_still(slug, live=live_stream, lock=poller.lock)
+    except Exception as error:  # noqa: BLE001 - answered as a failed refresh
+        raise ActionError(
+            f"No new picture was taken on {slug}: {error or type(error).__name__}"
+        ) from None
+    camera._cached_image = still.jpeg
+    # The time its keyframe arrived, not the time in Blink's thumbnail address.
+    camera._proxy_snapshot_seen = (
+        _snapshot_id(camera),
+        datetime.fromtimestamp(still.taken_at, timezone.utc),
+    )
+    return camera_row(client, camera.name, camera)
+
+
 def sync_for_network(client: Any, network_id: str) -> tuple[str, Any]:
     blink = client._require_blink()
     for name, sync in blink.sync.items():

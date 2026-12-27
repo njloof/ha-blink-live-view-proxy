@@ -158,6 +158,10 @@ STILL_JPEG_QSCALE = 5
 # How long a live view waits for a snapshot's own session to close first:
 # one keyframe timeout and its teardown.
 STILL_LIVE_WAIT_SECONDS = 15.0
+# How long a snapshot waits for a live view connecting on the camera, instead
+# of opening a second session: the signalling connect timeout and the default
+# answer timeout, so a start that has not given up by then is stuck.
+STILL_START_WAIT_SECONDS = SIGNALLING_CONNECT_TIMEOUT_SECONDS + 10.0
 
 NAL_START_CODE = b"\x00\x00\x00\x01"
 # aiortc writes four-byte start codes; Annex-B allows three as well.

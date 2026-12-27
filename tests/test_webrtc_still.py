@@ -97,6 +97,9 @@ class FakeStillStream:
     made: list[FakeStillStream] = []  # noqa: RUF012 - a test's record
     order: list[str] = []  # noqa: RUF012
     connect_error: Exception | None = None
+    # A live view's connect (not a still's): how long it takes, and its error.
+    live_connect_delay = 0.0
+    live_connect_error: Exception | None = None
     first_delay = 0.0
     keyframe_data: bytes | None = None
 
@@ -120,6 +123,10 @@ class FakeStillStream:
 
     async def connect(self) -> None:
         self.order.append(f"connect {self.label}")
+        if not self.label.endswith("(still)"):
+            await asyncio.sleep(FakeStillStream.live_connect_delay)
+            if FakeStillStream.live_connect_error is not None:
+                raise FakeStillStream.live_connect_error
         if FakeStillStream.connect_error is not None:
             raise FakeStillStream.connect_error
         self.running = True
@@ -155,6 +162,8 @@ def reset_fake(keyframe: bytes | None, *, delay: float = 0.0,
     FakeStillStream.keyframe_data = keyframe
     FakeStillStream.first_delay = delay
     FakeStillStream.connect_error = connect_error
+    FakeStillStream.live_connect_delay = 0.0
+    FakeStillStream.live_connect_error = None
 
 
 class FakeBlinkApi:
@@ -287,6 +296,42 @@ async def test_refresh(keyframe: bytes, records: Records) -> None:
             check(handle.stream.outcome_sink is not None,
                   "and the live view still reports its outcome")
             await handle.close()
+
+            print("\na refresh asked for while a live view connects")
+            reset_fake(keyframe)
+            FakeStillStream.live_connect_delay = 0.3
+            mark = len(records.records)
+            starting = asyncio.create_task(broker.start_liveview("back_door"))
+            await asyncio.sleep(0.1)
+            status, _row = await refresh()
+            handle = await starting
+            check(status == 200 and FakeStillStream.made == [handle.stream]
+                  and handle.stream.keyframe_calls == 1,
+                  f"it waits for the live view and takes its keyframe: one session "
+                  f"({FakeStillStream.order})")
+            check(not handle.stream.stopped, "and the live view carries on")
+            check(any(r.levelno == logging.INFO
+                      and "from the open live view" in r.getMessage()
+                      for r in records.records[mark:]),
+                  "the INFO line says the picture came from the open live view")
+            check(not broker._webrtc_starts, "nothing is left connecting")
+            await handle.close()
+            reset_fake(keyframe)
+            FakeStillStream.live_connect_delay = 0.3
+            FakeStillStream.live_connect_error = webrtc_mod.WebRtcError(
+                "Blink did not answer the WebRTC offer within 10s")
+            starting = asyncio.create_task(broker.start_liveview("back_door"))
+            await asyncio.sleep(0.1)
+            status, _row = await refresh()
+            failed = await asyncio.gather(starting, return_exceptions=True)
+            check(isinstance(failed[0], webrtc_mod.WebRtcError),
+                  "a live view that fails to connect fails as before")
+            check(status == 200 and FakeStillStream.order == [
+                      "connect back_door", "stop back_door",
+                      "connect back_door (still)", "stop back_door (still)"],
+                  f"the refresh then opens its own session, after the live view's "
+                  f"has ended ({FakeStillStream.order})")
+            check(not broker._webrtc_starts, "and nothing is left connecting")
 
             print("\nfailures leave the previous picture")
             webrtc_mod.STILL_KEYFRAME_TIMEOUT_SECONDS = 0.2

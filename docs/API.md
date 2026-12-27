@@ -246,11 +246,12 @@ On a camera that streams over WebRTC (see
 `POST /cameras/{slug}/snapshot` sends Blink no command. The picture is one
 keyframe of the camera's live video, decoded to a JPEG at the camera's
 resolution, and `snapshot_taken` is when that keyframe arrived. A live view
-the proxy already has open on the camera is used, so the route is never
-`409`; otherwise it opens a session of a few seconds and closes it. Calls
-that overlap share one session and get the same picture. `502` carries the
-cause: Blink refused or rate-limited the session (`HTTP 429`), or no
-keyframe that decodes arrived within 8 seconds. The previous picture stays.
+the proxy already has open on the camera is used, or one still connecting
+once it has, so the route is never `409`; otherwise it opens a session of a
+few seconds and closes it. Calls that overlap share one session and get the
+same picture. `502` carries the cause: Blink refused or rate-limited the
+session (`HTTP 429`), or no keyframe that decodes arrived within 8 seconds.
+The previous picture stays.
 
 These routes, the device poll and the Camera Controls writes all take one
 lock, so only one of them talks to Blink at a time and two token refreshes

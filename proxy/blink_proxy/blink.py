@@ -63,8 +63,10 @@ from .report import SESSION_MARK
 from .rtsp import BlinkRtspLiveStream
 from .webrtc import (
     STILL_LIVE_WAIT_SECONDS,
+    STILL_START_WAIT_SECONDS,
     BlinkWebRtcLiveStream,
     StillImage,
+    WebRtcError,
     still_from_stream,
 )
 from .tsguard import (
@@ -1102,19 +1104,31 @@ class BlinkStreamBroker:
         self._ring_device_ids: dict[str, int] = {}
         # Snapshot in progress, by slug; see capture_still().
         self._stills: dict[str, asyncio.Task[StillImage]] = {}
+        # WebRTC live view connecting, by slug: resolves to its stream, or to
+        # None if it fails. A snapshot waits for it; see _live_view_started().
+        self._webrtc_starts: dict[str, asyncio.Future[Any]] = {}
 
     async def start_liveview(self, slug: str) -> LiveViewHandle:
         camera = self.client.camera_for_slug(slug)
         if uses_webrtc(camera):
             # No REST liveview works for these; see webrtc.py.
             await self._still_settled(slug)
-            ring_id = await self.ring_device_id(camera)
-            if ring_id is None:
-                raise RuntimeError(
-                    f"Blink lists no Ring device id for {slug}, which WebRTC "
-                    "live view needs"
-                )
-            return await self._start_webrtc(slug, camera, ring_id)
+            starting: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+            self._webrtc_starts[slug] = starting
+            handle: LiveViewHandle | None = None
+            try:
+                ring_id = await self.ring_device_id(camera)
+                if ring_id is None:
+                    raise RuntimeError(
+                        f"Blink lists no Ring device id for {slug}, which WebRTC "
+                        "live view needs"
+                    )
+                handle = await self._start_webrtc(slug, camera, ring_id)
+                return handle
+            finally:
+                if self._webrtc_starts.get(slug) is starting:
+                    del self._webrtc_starts[slug]
+                starting.set_result(handle.stream if handle is not None else None)
 
         response = await self._request_liveview(camera)
         server = str(response.get("server", ""))
@@ -1262,10 +1276,32 @@ class BlinkStreamBroker:
         if task is not None and not task.done():
             await asyncio.wait({task}, timeout=STILL_LIVE_WAIT_SECONDS)
 
+    async def _live_view_started(self, slug: str) -> Any:
+        """The live view connecting on this camera, once it has, if one is.
+
+        None if none is connecting or it failed to. One still connecting after
+        STILL_START_WAIT_SECONDS fails the snapshot rather than have it open a
+        second Blink session beside it.
+        """
+        starting = self._webrtc_starts.get(slug)
+        if starting is None:
+            return None
+        try:
+            return await asyncio.wait_for(
+                asyncio.shield(starting), STILL_START_WAIT_SECONDS
+            )
+        except asyncio.TimeoutError:
+            raise WebRtcError(
+                f"a live view was still connecting after {STILL_START_WAIT_SECONDS:g}s"
+            ) from None
+
     async def _capture_still(self, slug: str, live: Any,
                              lock: asyncio.Lock | None) -> StillImage:
         async with lock if lock is not None else contextlib.nullcontext():
             started = time.monotonic()
+            if not (isinstance(live, BlinkWebRtcLiveStream) and live.running):
+                # The routes list a live view only once it has connected.
+                live = await self._live_view_started(slug)
             if isinstance(live, BlinkWebRtcLiveStream) and live.running:
                 # Its latest keyframe is at most one keyframe interval old,
                 # and taking it opens no second Blink session.

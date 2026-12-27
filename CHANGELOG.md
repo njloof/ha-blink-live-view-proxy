@@ -20,7 +20,7 @@ used.
   that Blink refuses with the same code 1929 is tried over WebRTC too, if Blink
   lists a Ring device id for it. This needs `aiortc` and `av`, which need
   Python 3.11 or newer; a systemd install on 3.10 keeps working, but without
-  live view for that camera. The add-on image is about 120 MB larger.
+  live view for that camera. The add-on image is about 170 MB larger.
   [Transports](docs/CONFIGURATION.md#live-view-transports)
 
 ## [1.7.0] — 2026-12-14

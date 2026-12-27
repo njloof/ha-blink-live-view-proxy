@@ -194,7 +194,7 @@ adds [`aiortc`](https://github.com/aiortc/aiortc) and
 [`av`](https://github.com/PyAV-Org/PyAV) with their dependencies, all pinned
 exactly. They install only on Python 3.11 or newer; on 3.10 everything else
 works and only that camera has no live view. They make the add-on image about
-120 MB larger.
+170 MB larger.
 
 **The integration**: Home Assistant **2024.11.0 or newer**, installed through
 Marketplace/HACS or copied into `custom_components/`. It adds no Python dependencies of its

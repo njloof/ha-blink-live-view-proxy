@@ -63,19 +63,21 @@ min 0.1 ms).
 
 Loss
 ----
-Blink does not retransmit: 703 NACKs over three sessions brought back no
-packet. Those offers carried no RTX, and Blink's answers had none. Stock aiortc then
-drops every frame from a lost packet to the next keyframe, about two seconds
-on this camera, so 0.022-0.030 % packet loss cost 9.4-13.5 % of frames. Blink
-did not send keyframes sooner for a PLI either.
+Without RTX in the offer, Blink does not retransmit: 703 NACKs over three
+sessions with RTX-free offers brought back no packet, and Blink's answers had
+no RTX. Stock aiortc then drops every frame from a lost packet to the next
+keyframe, about two seconds on this camera, so 0.022-0.030 % packet loss cost
+9.4-13.5 % of frames. Blink did not send keyframes sooner for a PLI either.
+With RTX in the offer, as below, Blink's answer includes RTX and lost packets
+came back: three sessions (90 s, 300 s and 90 s) forwarded every frame.
 
 Here only the start is gated: nothing is forwarded until a frame carries both
 SPS and IDR, because the first keyframe can itself be lost. After that, every
 frame the jitter buffer completes is forwarded, so a loss costs only the frame
 it hit, and the picture may show artefacts until the next keyframe instead of
 freezing. ``KEYFRAME_GATE_AFTER_LOSS`` restores aiortc's behaviour. The offer
-includes RTX in case Blink starts honouring it, and a PLI is still sent on each
-loss, rate-limited as aiortc does.
+includes RTX, which Blink honours, and a PLI is still sent on each loss,
+rate-limited as aiortc does.
 
 Written from the protocol as described by Pischleuder1/ioBroker.blink,
 BitWise-0x/homebridge-blink-security and luigibarretta/vistoda-blink; no code

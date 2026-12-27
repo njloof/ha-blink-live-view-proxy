@@ -179,6 +179,8 @@ jobs:
         run: python tests/test_webrtc.py
       - name: WebRTC live-view routing tests
         run: python tests/test_webrtc_routing.py
+      - name: WebRTC snapshot tests
+        run: python tests/test_webrtc_still.py
 
       - name: HLS save tests
         run: python tests/test_hls_save.py

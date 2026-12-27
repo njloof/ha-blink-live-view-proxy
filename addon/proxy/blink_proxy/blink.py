@@ -61,7 +61,12 @@ from .constants import (
 )
 from .report import SESSION_MARK
 from .rtsp import BlinkRtspLiveStream
-from .webrtc import BlinkWebRtcLiveStream
+from .webrtc import (
+    STILL_LIVE_WAIT_SECONDS,
+    BlinkWebRtcLiveStream,
+    StillImage,
+    still_from_stream,
+)
 from .tsguard import (
     DEFAULT_AUDIO_WAIT_SECONDS,
     AudioGuard,
@@ -182,6 +187,11 @@ def _discard_bad_hardware_id(login_data: dict[str, Any]) -> None:
             current,
         )
         login_data.pop("hardware_id", None)
+
+def uses_webrtc(camera: Any) -> bool:
+    """Whether Blink streams this camera over WebRTC only; see webrtc.py."""
+    product_type = str(getattr(camera, "product_type", "") or "").casefold()
+    return product_type in WEBRTC_PRODUCT_TYPES
 
 def camera_ptt_supported(
     camera: Any, config: dict[str, Any], slug: str | None = None
@@ -1090,12 +1100,14 @@ class BlinkStreamBroker:
         # Blink camera id -> Ring device id, from the v4 homescreen. Only read
         # for cameras that go over WebRTC.
         self._ring_device_ids: dict[str, int] = {}
+        # Snapshot in progress, by slug; see capture_still().
+        self._stills: dict[str, asyncio.Task[StillImage]] = {}
 
     async def start_liveview(self, slug: str) -> LiveViewHandle:
         camera = self.client.camera_for_slug(slug)
-        product_type = str(getattr(camera, "product_type", "") or "").casefold()
-        if product_type in WEBRTC_PRODUCT_TYPES:
+        if uses_webrtc(camera):
             # No REST liveview works for these; see webrtc.py.
+            await self._still_settled(slug)
             ring_id = await self.ring_device_id(camera)
             if ring_id is None:
                 raise RuntimeError(
@@ -1219,6 +1231,92 @@ class BlinkStreamBroker:
         feed_task = asyncio.create_task(stream.feed(), name=f"blink-webrtc-{slug}")
         LOGGER.info("Started Blink liveview (WebRTC) for %s", slug)
         return LiveViewHandle(stream=stream, feed_task=feed_task, config=self.client.config)
+
+    async def capture_still(self, slug: str, *, live: Any = None,
+                            lock: asyncio.Lock | None = None) -> StillImage:
+        """A JPEG from a WebRTC camera's video, from ``live`` if it is running.
+
+        One capture per camera at a time: a caller that arrives while one is
+        under way gets that one's picture, so overlapping refreshes open one
+        Blink session between them. The capture carries on, and closes its
+        session, even if every caller goes away.
+        """
+        task = self._stills.get(slug)
+        if task is None:
+            task = asyncio.create_task(
+                self._capture_still(slug, live, lock), name=f"blink-still-{slug}"
+            )
+            self._stills[slug] = task
+            task.add_done_callback(lambda done: self._still_done(slug, done))
+        return await asyncio.shield(task)
+
+    def _still_done(self, slug: str, task: asyncio.Task[StillImage]) -> None:
+        if self._stills.get(slug) is task:
+            del self._stills[slug]
+        if not task.cancelled():
+            task.exception()             # its callers report it; mark it seen
+
+    async def _still_settled(self, slug: str) -> None:
+        """Let a snapshot's own session on this camera close first, briefly."""
+        task = self._stills.get(slug)
+        if task is not None and not task.done():
+            await asyncio.wait({task}, timeout=STILL_LIVE_WAIT_SECONDS)
+
+    async def _capture_still(self, slug: str, live: Any,
+                             lock: asyncio.Lock | None) -> StillImage:
+        async with lock if lock is not None else contextlib.nullcontext():
+            started = time.monotonic()
+            if isinstance(live, BlinkWebRtcLiveStream) and live.running:
+                # Its latest keyframe is at most one keyframe interval old,
+                # and taking it opens no second Blink session.
+                source = "from the open live view"
+                still = await still_from_stream(live)
+            else:
+                source = "from a new session"
+                still = await self._still_session(slug)
+            ready = time.monotonic() - started
+        LOGGER.info(
+            "WebRTC snapshot for %s: %dx%d JPEG, %d bytes, ready %.1fs after the "
+            "request (%s), encoded in %d ms",
+            slug, still.width, still.height, len(still.jpeg), ready, source,
+            still.encode_ms,
+        )
+        return still
+
+    async def _still_session(self, slug: str) -> StillImage:
+        """Open a WebRTC session, take one keyframe from it and close it."""
+        camera = self.client.camera_for_slug(slug)
+        ring_id = await self.ring_device_id(camera)
+        if ring_id is None:
+            raise RuntimeError(
+                f"Blink lists no Ring device id for {slug}, which a WebRTC "
+                "snapshot needs"
+            )
+        blink = self.client._require_blink()
+        # No local endpoint, since nothing consumes the video, and no
+        # outcome_sink, since outcomes describe live views.
+        stream = BlinkWebRtcLiveStream(
+            camera,
+            session=self.client.session,
+            token=blink.auth.token,
+            hardware_id=blink.auth.hardware_id,
+            ring_device_id=ring_id,
+            user_agent=blink_app_user_agent(),
+            label=f"{slug} (still)",
+        )
+        try:
+            await stream.connect()
+        except Exception:
+            stream.stop()
+            raise
+        feed_task = asyncio.create_task(stream.feed(), name=f"blink-still-feed-{slug}")
+        try:
+            return await still_from_stream(stream)
+        finally:
+            # feed() sends Blink close code 0 and logs the session's summary.
+            stream.stop()
+            with contextlib.suppress(Exception):
+                await asyncio.shield(feed_task)
 
     async def _request_liveview(self, camera: Any) -> dict[str, Any]:
         prefer_v6 = bool(self.client.config.get("prefer_v6_liveview", True))

@@ -22,6 +22,13 @@ used.
   Python 3.11 or newer; a systemd install on 3.10 keeps working, but without
   live view for that camera. The add-on image is about 170 MB larger.
   [Transports](docs/CONFIGURATION.md#live-view-transports)
+- **Snapshots on the Blink Mini Pan-Tilt 2K+.** Blink does not take a new
+  picture on this camera, so its snapshot never changed and **Refresh
+  snapshot** failed. On a camera that streams over WebRTC the refresh now
+  takes one keyframe from a short live session, or from the live view already
+  open, and saves it as a JPEG at the camera's resolution. The session lasts a
+  few seconds. Two refreshes at once share one session.
+  [Transports](docs/CONFIGURATION.md#live-view-transports)
 
 ## [1.7.0] — 2026-12-14
 

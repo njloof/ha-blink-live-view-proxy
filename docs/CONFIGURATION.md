@@ -156,6 +156,9 @@ and can change under you.
   MPEG-TS stream as the other transports, timed by the camera's RTP clock. The
   proxy needs outbound UDP to Blink's media servers; it does not use their
   TCP/443 candidates. It also needs Python 3.11 or newer for `aiortc` and `av`.
+  Blink takes no new picture on these cameras, so **Refresh snapshot** decodes
+  one keyframe instead, from the live view if one is open or from a short
+  session of its own, and costs a few seconds of a session.
 
 The one user-visible difference is that **push-to-talk is not available on a
 camera using the RTSP or WebRTC transport**: RTSP carries no upstream audio
